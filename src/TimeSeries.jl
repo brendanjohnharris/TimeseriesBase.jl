@@ -28,21 +28,21 @@ const TimeIndex = Tuple{A, Vararg{Dimension}} where {A <: TimeDim}
 """
     AbstractTimeseries{T, N, B}
 
-A type alias for an [AbstractDimArray](https://rafaqz.github.io/DimensionalData.jl/stable/api/#DimensionalData.AbstractDimArray) with a time index.
+A type alias for an [AbstractDimArray](https://rafaqz.github.io/DimensionalData.jl/stable/api/reference#DimensionalData.AbstractDimArray) with a time index.
 """
 const AbstractTimeseries = AbstractToolsArray{T, N, <:TimeIndex, B} where {T, N, B}
 
 """
     UnivariateTimeseries{T}
 
-A type alias for a time series with one variable (a vector with only a `Ti` dimension).
+A type alias for a time series with one variable (a vector with only a [`𝑡`](@ref) dimension).
 """
 const UnivariateTimeseries = AbstractTimeseries{T, 1} where {T}
 
 """
     MultivariateTimeseries{T}
 
-A type alias for a multivariate time series (A matrix, with a first `Ti` dimension and an arbitrary second dimension).
+A type alias for a multivariate time series (a matrix with [`𝑡`](@ref) as its first dimension and an arbitrary second dimension).
 """
 const MultivariateTimeseries = AbstractTimeseries{T, 2} where {T}
 
@@ -121,7 +121,9 @@ const IrregularTimeIndex = Tuple{
 """
     IrregularTimeseries
 
-A type alias for a potentially irregularly sampled time series.
+A type alias for a time series sampled at any times, evenly spaced or not. Every
+[`RegularTimeseries`](@ref) is also an `IrregularTimeseries`; test for even sampling with
+`x isa RegularTimeseries`.
 """
 const IrregularTimeseries = AbstractToolsArray{
     T, N, <:IrregularTimeIndex,
@@ -139,7 +141,7 @@ const SpikeTrain = BinaryTimeseries
 """
     SpikeTrain
 
-A type alias for a spike-train time series, which contains spike times in the time dimension and `true` for all values corresponding to a spike. The spike times can be retrieved with `times(x)`.
+A type alias for a spike-train time series, which contains spike times in the time dimension and `true` for all values corresponding to a spike. The spike times can be retrieved with [`spiketimes`](@ref `TimeseriesBase.Utils.spiketimes`)`(x)`; `times(x)` also returns the bins without spikes, if there are any.
 """
 SpikeTrain
 
