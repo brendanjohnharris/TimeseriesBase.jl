@@ -2,17 +2,6 @@
 
 All notable changes to TimeseriesBase.jl are documented here.
 
-## [Unreleased]
-
-### Fixed
-- `centralderiv!`, `leftderiv!` and `rightderiv!` on a unitful time axis threw a
-  `DimensionError`; they now throw an `ArgumentError` naming the out-of-place form.
-- The `stitch` docstring was attached to an internal helper.
-- `relabel` could give two axes the same dimension (e.g. `relabel(A, X => Y(ys))` on an array
-  that already has a `Y`) without notice; selecting or reducing by that name then acts on the
-  first only. It now warns.
-- Docstring examples now run as doctests; exported aliases without a docstring gained one.
-
 ## [v0.3.1]
 
 ### Added
@@ -20,6 +9,18 @@ All notable changes to TimeseriesBase.jl are documented here.
   the new lookup's order from its values. `DimensionalData.set` reorders the data instead
   when the new values sort differently to the old lookup (DimensionalData 0.30), leaving
   labels attached to the wrong slices.
+
+### Fixed
+- `matchdim` almost never reported series that do not match, since its default tolerance was
+  thousands of times the duration of the series. It now logs an error if a matched time lies more than one
+  sampling period from an original. The returned series are unchanged.
+- `centralderiv!`, `leftderiv!` and `rightderiv!` on a unitful time axis threw a
+  `DimensionError`; they now throw an `ArgumentError` suggesting the out-of-place form.
+- The `stitch` docstring was attached to an internal helper.
+- `relabel` could give two axes the same dimension (e.g. `relabel(A, X => Y(ys))` on an array
+  that already has a `Y`) without notice; selecting or reducing by that name then acts on the
+  first only. It now warns.
+- Most docstring examples now run as doctests; exported aliases without a docstring gained one.
 
 ## [v0.3.0]
 

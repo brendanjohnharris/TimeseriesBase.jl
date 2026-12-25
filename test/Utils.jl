@@ -821,3 +821,16 @@ end
     mixed = Timeseries(randn(3), Dates.Period[Day(1), Hour(2), Hour(5)])
     @test_throws ArgumentError regularize(mixed)
 end
+
+@testitem "matchdim reports series that do not match" begin
+    x = Timeseries(randn(67), 0.0:1.0:66.0)
+    @test_logs (:error, r"Cannot find common dimension") matchdim([x, Timeseries(randn(67), 0.0:1.5:99.0)])
+    @test_logs matchdim([x, Timeseries(randn(67), 0.4:1.0:66.4)]) # less than one sample apart
+    @test_logs matchdim([Timeseries(randn(7), 0:0.1:0.6), Timeseries(randn(4), 0:0.2:0.6)]) # exactly one
+    y = ToolsArray(randn(5), (Var(5.0:-1.0:1.0),))
+    @test_logs matchdim([y, y])
+    late = Timeseries(randn(67), 10.0:1.0:76.0)
+    @test times(first(@test_logs matchdim([late, late]; zero = true))) == 0.0:1.0:66.0
+    z = Timeseries(randn(5), [0.0, 1.0, 2.5, 3.0, 4.0])
+    @test_logs (:warn, r"not approximately constant") matchdim([z, z])
+end

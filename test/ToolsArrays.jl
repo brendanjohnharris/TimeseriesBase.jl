@@ -262,7 +262,7 @@ end
     @test order(lookup(E, X)) == ReverseOrdered()
 
     # * A different dimension type
-    F = relabel(A, X => Y([1.0, 2.0, 3.0]))
+    F = @test_logs relabel(A, X => Y([1.0, 2.0, 3.0])) # one Y does not warn
     @test dims(F, 1) isa Y
     @test parent(F) == parent(A)
     @test F[Y = Near(1.1)] == 1
