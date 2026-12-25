@@ -314,7 +314,7 @@ function relabel(A::AbstractDimArray, p::Pair, ps::Pair...)
     names = map(DimensionalData.name, newdims) # DimensionalData resolves dimensions by name
     oldnames = map(DimensionalData.name, dims(A))
     for name in unique(names[collect(i)]) # only duplicates `relabel` creates
-        count(==(name), names) > count(==(name), oldnames) &&
+        count(==(name), names) > max(1, count(==(name), oldnames)) &&
             @warn "`relabel` gives the result more than one $name dimension; selecting or " *
                   "reducing by that name acts on the first only"
     end

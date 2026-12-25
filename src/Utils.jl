@@ -1057,7 +1057,9 @@ function matchdim(
         rebuild(DimensionalData.dims(X[1], dims), ts); tol, zero,
         kwargs...
     )
-    if any([any(ts .- lookup(x, dims) .> std(ts) / exp10(-tol)) for x in X])
+    period = abs(mean(diff(ts))) # Not `step`: irregular times are left as a vector
+    shift = first(origts) - first(ts) # `zero = true` moves the start to zero
+    if any(x -> any(abs.(ts .+ shift .- lookup(x, dims)) .> 1.001period), X) # Allow for rounding
         @error "Cannot find common dimension indices within tolerance"
     end
     X = [set(x, rebuild(DimensionalData.dims(x, dims), ts)) for x in X]

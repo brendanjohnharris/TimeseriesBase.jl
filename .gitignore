@@ -23,3 +23,4 @@ docs/site/
 .claude/
 _research/
 !test/fixtures/*.jld2
+.gitnexus/
