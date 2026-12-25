@@ -287,8 +287,8 @@ spiketimes(x::AbstractArray) = x
 """
     interlace(x::UnivariateTimeseries, y::UnivariateTimeseries)
 
-Interleave two univariate time series into a single series whose time index is the sorted
-union of `times(x)` and `times(y)`, with the values reordered to match.
+Interleave two univariate time series into a single series, sorted by time. A time that occurs in
+both `x` and `y` appears twice.
 """
 function interlace(x::UnivariateTimeseries, y::UnivariateTimeseries)
     ts = vcat(times(x), times(y))
@@ -316,7 +316,7 @@ end
 buffer(x::AbstractVector, args...; kwargs...) = _buffer(x, args...; kwargs...)
 
 """
-    buffer(x::RegularTimeseries, n::Integer, p::Integer; kwargs...)
+    buffer(x::RegularTimeseries, n::Integer, p::Integer = 0; discard = true)
 
 Buffer a time series `x` with a given window length and overlap between successive buffers.
 
@@ -330,6 +330,7 @@ computed on integer offsets since instants do not add.
     - `0` indicates no overlap
     - +`2` indicates `2` samples of overlap between successive buffers
     - -`2` indicates `2` samples of gap between buffers
+- `discard`: If `true`, a final buffer with fewer than `n` samples is dropped.
 
 See also: [`window`](@ref), [`delayembed`](@ref), [`coarsegrain`](@ref)
 """
@@ -354,7 +355,7 @@ function buffer(x::RegularTimeseries, args...; kwargs...)
 end
 
 """
-    window(x::RegularTimeseries, n::Integer, p::Integer; kwargs...)
+    window(x::RegularTimeseries, n::Integer, p::Integer = n; discard = true)
 
 Window a time series `x` with a given window length and step between successive windows.
 
@@ -362,6 +363,7 @@ Window a time series `x` with a given window length and step between successive 
 - `x`: The regular time series to be windows.
 - `n`: The number of samples in each window.
 - `p`: The number of samples to slide each successive window.
+- `discard`: If `true`, a final window with fewer than `n` samples is dropped.
 
 See also: [`buffer`](@ref), [`delayembed`](@ref), [`coarsegrain`](@ref)
 """
@@ -999,7 +1001,7 @@ end
 rectifytime(ts::𝑡; kwargs...) = rectify(ts; kwargs...)
 
 """
-    rectifytime(X::AbstractTimeseries; tol = 6, zero = false)
+    rectifytime(X::AbstractTimeseries; tol = 4, zero = false)
 
 Rectifies the time values of an [`IrregularTimeseries`](@ref). Checks if the time step of
 the input time series is approximately constant. If it is, the function rounds the time step
@@ -1008,7 +1010,7 @@ not approximately constant, a warning is issued and the rectification is skipped
 
 # Arguments
 - `X::IrregularTimeseries`: The input time series.
-- `tol::Int`: The number of significant figures for rounding the time step. Default is 6.
+- `tol::Int`: The number of significant figures for rounding the time step. Default is 4.
 - `zero::Bool`: If `true`, the rectified time values will start from zero. Default is
   `false`.
 """
@@ -1367,12 +1369,13 @@ function addmetadata(X::AbstractDimArray; kwargs...)
 end
 
 """
-    align(x::AbstractDimArray, ts, dt; dims = 1)
+    align(x::AbstractDimArray, ts, dt; dims = 1, zero = true)
 
 Align a `DimArray` `x` to each of a set of dimension values `ts`, selecting a window given by `dt` centered at each element of `ts`.
 `dt` can be a two-element vector/tuple, or an interval.
 The `dims` argument specifies the dimension along which the alignment is performed.
-Each element of the resulting `DimArray` is an aligned portion of the original `x`.
+Each element of the resulting `DimArray` is an aligned portion of the original `x`, whose
+lookup along `dims` is relative to its element of `ts`; `zero = false` keeps the original values.
 """
 function align(
         x::DimensionalData.AbstractDimArray, ts,

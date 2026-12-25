@@ -58,8 +58,8 @@ whose first column is time. The text format makes concessions:
   by [`loadtimeseries`](@ref). A `Dates` time column travels the same way: instants are
   written as ISO 8601 and periods as bare counts, with the type recorded in the header.
 - Reference dimensions are written but not read back.
-- A series of three or more dimensions is flattened to a `DimTable` and cannot be
-  reloaded; use `.jld2` for those.
+- A series of three or more dimensions is flattened to a `DimTable`, which needs CSVFiles.jl
+  and cannot be reloaded; use `.jld2` for those.
 
 ## See also
 - [`loadtimeseries`](@ref), [`loadtoolsarray`](@ref)
