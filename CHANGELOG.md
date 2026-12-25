@@ -32,6 +32,8 @@ All notable changes to TimeseriesBase.jl are documented here.
 - `matchdim` now throws an `ArgumentError` if the arrays share fewer than two points.
 - `centralderiv!`, `leftderiv!` and `rightderiv!` on a unitful time axis threw a
   `DimensionError`; they now throw an `ArgumentError` suggesting the out-of-place form.
+- `buffer` and `window` split a series of three or more dimensions by linear index, which gave the
+  wrong samples and times. They now split it along time and keep the other dimensions whole.
 - The `stitch` docstring was attached to an internal helper.
 - Most docstring examples now run as doctests; exported aliases without a docstring gained one.
 

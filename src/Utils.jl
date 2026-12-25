@@ -300,14 +300,8 @@ function interlace(x::UnivariateTimeseries, y::UnivariateTimeseries)
 end
 
 function _buffer(x, n::Integer, p::Integer = 0; discard::Bool = true)
-    y = [@views x[i:min(i + n - 1, end)] for i in 1:(n - p):length(x)]
-    while discard && !isempty(y) && length(y[end]) < n
-        pop!(y)
-    end
-    return y
-end
-function _buffer(x::AbstractMatrix, n::Integer, p::Integer = 0; discard::Bool = true)
-    y = [@views x[i:min(i + n - 1, end), :] for i in 1:(n - p):size(x, 1)]
+    rest = ntuple(Returns(:), Val(ndims(x) - 1)) # Keep all but the first dimension whole
+    y = [@views x[i:min(i + n - 1, end), rest...] for i in 1:(n - p):size(x, 1)]
     while discard && !isempty(y) && size(y[end], 1) < n
         pop!(y)
     end
@@ -324,7 +318,7 @@ For a `Dates` time index each buffer is labeled with the mean of its own time va
 computed on integer offsets since instants do not add.
 
 ## Arguments
-- `x`: The regular time series to be buffered, with one or two dimensions.
+- `x`: The regular time series to be buffered along time. Other dimensions are kept whole.
 - `n`: The number of samples in each buffer.
 - `p`: The number of samples of overlap between the buffers.
     - `0` indicates no overlap
@@ -360,7 +354,7 @@ end
 Window a time series `x` with a given window length and step between successive windows.
 
 ## Arguments
-- `x`: The regular time series to be windowed, with one or two dimensions.
+- `x`: The regular time series to be windowed along time. Other dimensions are kept whole.
 - `n`: The number of samples in each window.
 - `p`: The number of samples to slide each successive window.
 - `discard`: If `true`, a final window with fewer than `n` samples is dropped.
