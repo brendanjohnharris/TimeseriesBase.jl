@@ -9,17 +9,30 @@ All notable changes to TimeseriesBase.jl are documented here.
   the new lookup's order from its values. `DimensionalData.set` reorders the data instead
   when the new values sort differently to the old lookup (DimensionalData 0.30), leaving
   labels attached to the wrong slices.
+  `relabel` warns if two axes would have the same dimension name.
 
 ### Fixed
 - `matchdim` almost never reported series that do not match, since its default tolerance was
   thousands of times the duration of the series. It now logs an error if a matched time lies more than one
   sampling period from an original. The returned series are unchanged.
+- `centraldiff` of two samples returned the samples in reverse order. Both entries are now the
+  second sample minus the first. `centralderiv` divides these values by the sampling period.
+- `centraldiff` and `centralderiv` could overflow or throw for integer data. They now return
+  floating point values. The in-place forms check that all results fit before writing any.
+- `centraldiff` threw for a range or a missing endpoint. Fewer than two samples now give an
+  `ArgumentError`.
+- `rectify`, `rectifytime` and `matchdim` threw a `DimensionError` with `zero = true` if the
+  lookup has units. For several arrays that do not start at zero, `rectify` also warned that
+  they differ from the rectified values.
+- `rectify` with `zero = true` saved a rounded or extended lookup in metadata. It now keeps
+  each array's original lookup over the common range.
+- `rectify` could reverse the data when the step overflowed the integer type of the lookup.
+- `rectify` could throw a `DimensionMismatch` for slightly different lookups. It and `matchdim`
+  now reject lookups in opposite directions.
+- `matchdim` now throws an `ArgumentError` if the arrays share fewer than two points.
 - `centralderiv!`, `leftderiv!` and `rightderiv!` on a unitful time axis threw a
   `DimensionError`; they now throw an `ArgumentError` suggesting the out-of-place form.
 - The `stitch` docstring was attached to an internal helper.
-- `relabel` could give two axes the same dimension (e.g. `relabel(A, X => Y(ys))` on an array
-  that already has a `Y`) without notice; selecting or reducing by that name then acts on the
-  first only. It now warns.
 - Most docstring examples now run as doctests; exported aliases without a docstring gained one.
 
 ## [v0.3.0]

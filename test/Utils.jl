@@ -124,6 +124,8 @@ end
     @test parent(dx)[end] == parent(dx)[end - 1]
     @test parent(centraldiff(X))[1, :] == parent(centraldiff(X))[2, :]
     @test parent(centraldiff(X))[end, :] == parent(centraldiff(X))[end - 1, :]
+
+    @test parent(centralderiv(Timeseries([1.0, 4.0], 0:0.5:0.5))) == [6.0, 6.0]
 end
 
 @testitem "Left and right derivatives" tags = [:fast] begin
@@ -823,6 +825,7 @@ end
 end
 
 @testitem "matchdim reports series that do not match" begin
+    using Unitful
     x = Timeseries(randn(67), 0.0:1.0:66.0)
     @test_logs (:error, r"Cannot find common dimension") matchdim([x, Timeseries(randn(67), 0.0:1.5:99.0)])
     @test_logs matchdim([x, Timeseries(randn(67), 0.4:1.0:66.4)]) # less than one sample apart
@@ -833,4 +836,36 @@ end
     @test times(first(@test_logs matchdim([late, late]; zero = true))) == 0.0:1.0:66.0
     z = Timeseries(randn(5), [0.0, 1.0, 2.5, 3.0, 4.0])
     @test_logs (:warn, r"not approximately constant") matchdim([z, z])
+    @test_throws ArgumentError matchdim([x, Timeseries(randn(67), 66.0:132.0)])
+    @test_throws ArgumentError matchdim([x, reverse(x)])
+    @test_throws ArgumentError matchdim([Timeseries(ones(3), (t .+ (0:2)) .* 1.0e-6u"s") for t in (0, 5)])
+end
+
+@testitem "Central differences on short series" begin
+    using Unitful
+    x = Timeseries(UInt8[5, 3], 0:2:2)
+    @test first(centraldiff(x)) === -2.0
+    @test first(centralderiv(x)) === -1.0
+    @test parent(centralderiv(Timeseries([1, 4], (0:2:2)u"s"))) == fill(1.5u"s^-1", 2)
+    @test parent(centraldiff(Timeseries(1:2, 0:1))) == [1, 1]
+    @test isequal(parent(centraldiff(Timeseries([1.0, missing], 0:1))), [missing, missing])
+    @test_throws ArgumentError centraldiff(Timeseries([1.0], 1:1))
+    for (f, v) in ((centraldiff!, UInt8[1, 5, 3, 1]), (centralderiv!, [1, 2, 5, 8]))
+        y = Timeseries(copy(v), 0:2:6)
+        @test_throws InexactError f(y)
+        @test parent(y) == v
+    end
+end
+
+@testitem "Rectification with zero = true" tags = [:fast] begin
+    using Unitful
+    x = Timeseries([1, 2, 3], UInt8[5, 4, 3]u"s")
+    y = rectifytime(x; zero = true)
+    @test times(y) == [0, -1, -2]u"s" && parent(y) == parent(x)
+    @test_throws ArgumentError rectifytime(Timeseries([1], [1.0]u"s"); zero = true)
+    a, b = (Timeseries(ones(4), [1.0, t, 1.2, 1.3]u"s") for t in (1.1, 1.1000005))
+    @test last(first(metadata(rectifytime(b; zero = true)))) == times(b)
+    ys = @test_nowarn rectifytime(a, b; zero = true)
+    @test last(first(metadata(ys[2]))) == times(b)
+    @test all(y -> times(y) ≈ (0:0.1:0.3)u"s", (ys..., matchdim([a, b]; zero = true)...))
 end

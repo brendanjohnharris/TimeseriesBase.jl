@@ -862,8 +862,12 @@ function rectify(
         )
     )
     u = _unit(eltype(ts))
-    ts = collect(ts)
-    origts = ts
+    origts = collect(parent(lookup(ts)))
+    length(origts) ≥ 2 || throw(ArgumentError("rectify needs at least two points"))
+    ts = origts
+    if eltype(ustripall(ts)) <: Integer
+        ts = signed.(widen.(ustripall(ts))) .* u
+    end
     stp = ts |> diff |> mean
     err = ts |> diff |> std
     tol = Int(tol - round(log10(abs(stp |> ustripall))))
@@ -880,9 +884,8 @@ function rectify(
         t0, t1 = u == NoUnits ? round.(ends; digits = tol) :
             round.(u, ends; digits = tol)
         if zero
-            origts = t0:stp:(t1 + (10000 * stp))
             t1 = t1 - t0
-            t0 = 0
+            t0 = Base.zero(t0)
         end
         if extend
             ts = t0:stp:(t1 + (10000 * stp))
@@ -896,15 +899,14 @@ end
 function rectify(X::AbstractDimArray; dims, tol = 4, zero = false, kwargs...) # tol gives significant figures for rounding
     for dim in _dimlist(dims)
         ts, origts = rectify(
-            DimensionalData.dims(X, dim); tol, zero, extend = true,
+            DimensionalData.dims(X, dim); tol, zero,
             kwargs...
         )
-        ts = ts[1:size(X, dim)] # Should be ok?
         @assert length(ts) == size(X, dim)
         X = set(X, dim => ts)
         @assert lookup(X, dim) == ts
         if zero
-            X = rebuild(X; metadata = (Symbol(dim) => origts, pairs(metadata(X))...))
+            X = rebuild(X; metadata = (Symbol(DimensionalData.name(DimensionalData.dims(X, dim))) => origts, pairs(metadata(X))...))
         end
     end
     return X
@@ -931,6 +933,11 @@ function rectify(
         # Extract dimension values from all arrays
         all_dims = [DimensionalData.dims(x, dim) for x in X]
 
+        all(d -> length(d) ≥ 2, all_dims) || throw(ArgumentError("rectify needs at least two points"))
+        descending = last(dim) < first(dim)
+        all(d -> (last(d) < first(d)) == descending, all_dims) ||
+            throw(ArgumentError("rectify needs lookups in the same direction"))
+
         # Find common range across all arrays
         mint = maximum([minimum(d) for d in all_dims])
         maxt = minimum([maximum(d) for d in all_dims])
@@ -943,7 +950,7 @@ function rectify(
 
         # Subset all arrays to common range (with small tolerance for floating point)
         u = _unit(eltype(all_dims[1]))
-        tol_val = u == NoUnits ? exp10(-tol) : exp10(-tol) * u
+        tol_val = min(exp10(-tol) * u, minimum(d -> abs(float(d[2]) - d[1]), all_dims) / 2)
         common_range = (mint - tol_val) .. (maxt + tol_val)
         X = [x[rebuild(DimensionalData.dims(x, dim), common_range)] for x in X]
 
@@ -951,22 +958,18 @@ function rectify(
         min_length = minimum([size(x, dim) for x in X])
         X = [selectdim(x, dimnum(x, dim), 1:min_length) for x in X]
 
-        # Compute mean dimension values for rectification
-        mean_dim_vals = mean([collect(DimensionalData.dims(x, dim)) for x in X])
-
-        # Rectify using the mean dimension values
-        ts, origts = rectify(
+        originals = [collect(parent(lookup(x, dim))) for x in X]
+        mean_dim_vals = mean(float, originals)
+        ts, _ = rectify(
             rebuild(DimensionalData.dims(X[1], dim), mean_dim_vals);
-            tol = tol, zero = zero, extend = true, kwargs...
+            tol, zero, kwargs...
         )
-
-        # Trim to actual size
-        ts = ts[1:min_length]
+        rectified = zero && iszero(first(ts)) ? ts .+ first(mean_dim_vals) : ts
 
         # Verify rectification is within tolerance
         for (i, x) in enumerate(X)
-            x_dims = collect(DimensionalData.dims(x, dim))
-            max_diff = maximum(abs.(ts .- x_dims))
+            x_dims = originals[i]
+            max_diff = maximum(abs.(rectified .- x_dims))
             # Base tolerance on rectification precision, not step variability
             u = _unit(eltype(x_dims))
             expected_tol = u == NoUnits ? exp10(-tol) : exp10(-tol) * u
@@ -985,10 +988,10 @@ function rectify(
                 rebuild(
                         x;
                         metadata = (
-                            Symbol(DimensionalData.name(dim)) => origts[1:min_length],
+                            Symbol(DimensionalData.name(dim)) => original,
                             pairs(metadata(x))...,
                         )
-                    ) for x in X
+                    ) for (x, original) in zip(X, originals)
             ]
         end
     end
@@ -999,7 +1002,7 @@ end
 rectifytime(ts::𝑡; kwargs...) = rectify(ts; kwargs...)
 
 """
-    rectifytime(X::AbstractTimeseries; tol = 6, zero = false)
+    rectifytime(X::AbstractTimeseries; tol = 4, zero = false)
 
 Rectifies the time values of an [`IrregularTimeseries`](@ref). Checks if the time step of
 the input time series is approximately constant. If it is, the function rounds the time step
@@ -1008,7 +1011,7 @@ not approximately constant, a warning is issued and the rectification is skipped
 
 # Arguments
 - `X::IrregularTimeseries`: The input time series.
-- `tol::Int`: The number of significant figures for rounding the time step. Default is 6.
+- `tol::Int`: The number of significant figures for rounding the time step. Default is 4.
 - `zero::Bool`: If `true`, the rectified time values will start from zero. Default is
   `false`.
 """
@@ -1019,7 +1022,8 @@ rectifytime(X::Vararg{AbstractTimeseries}; kwargs...) = rectify(X...; dims = �
 
 Align a collection of dimensional arrays onto a common rectified grid along `dims`, so that
 every element of `X` shares an identical lookup. A `Dates` lookup is rejected; use
-`regularize(Xs; dims)`.
+`regularize(Xs; dims)`. `tol` is the number of significant figures to which the step is
+rounded. An error is logged if a time moves by more than one sampling period.
 
 !!! note
     Superseded by [`regularize`](@ref), which fits the grid by least squares and applies a
@@ -1040,25 +1044,32 @@ function matchdim(
     )
     u = lookup(X |> first, dims) |> eltype |> _unit
     ts = lookup.(X, [dims])
-    mint = (maximum(minimum.(ts)) - exp10(-tol) * u) ..
-        (minimum(maximum.(ts)) + exp10(-tol) * u)
+    all(t -> length(t) ≥ 2, ts) || throw(ArgumentError("matchdim needs at least two points"))
+    descending = last(first(ts)) < first(first(ts))
+    all(t -> (last(t) < first(t)) == descending, ts) ||
+        throw(ArgumentError("matchdim needs lookups in the same direction"))
+    lo, hi = maximum(minimum.(ts)), minimum(maximum.(ts))
+    lo < hi || throw(ArgumentError("matchdim: the arrays share fewer than two points along `$dims`"))
+    margin = min(exp10(-tol) * u, minimum(t -> abs(float(t[2]) - t[1]), ts) / 2)
+    mint = (lo - margin) .. (hi + margin)
     X = map(X) do x
         d = rebuild(DimensionalData.dims(x, dims), mint)
         x = getindex(x, d)
     end
     L = minimum(size.(X, dims))
+    L < 2 && throw(ArgumentError("matchdim: the arrays share fewer than two points along `$dims`"))
     X = map(X) do x
         d = rebuild(DimensionalData.dims(x, dims), 1:L)
         x = getindex(x, d) # Should now have same length for all inputs
     end
 
-    ts = mean(lookup.(X, [dims]))
+    ts = mean(x -> float.(parent(lookup(x, dims))), X)
     ts, origts = rectify(
         rebuild(DimensionalData.dims(X[1], dims), ts); tol, zero,
         kwargs...
     )
     period = abs(mean(diff(ts))) # Not `step`: irregular times are left as a vector
-    shift = first(origts) - first(ts) # `zero = true` moves the start to zero
+    shift = zero ? first(origts) - first(ts) : Base.zero(first(ts)) # `zero = true` moves the start to zero
     if any(x -> any(abs.(ts .+ shift .- lookup(x, dims)) .> 1.001period), X) # Allow for rounding
         @error "Cannot find common dimension indices within tolerance"
     end
@@ -1079,6 +1090,8 @@ phasegrad(x, y) = phasegrad.(x, y)
 phasegrad(x::Complex, y::Complex) = phasegrad(angle(x), angle(y))
 
 function _centraldiff!(x; grad = -, dims = nothing) # Dims unused
+    length(x) ≥ 2 || throw(ArgumentError("central differences need at least two samples"))
+    length(x) == 2 && return _rightdiff!(x; grad) # There is no central difference
     # a = x[2] # Save here, otherwise they get mutated before we use them
     # b = x[end - 1]
     if grad == -
@@ -1090,7 +1103,7 @@ function _centraldiff!(x; grad = -, dims = nothing) # Dims unused
         ) / 2
     end
     # x[[1, end]] .= [grad(a, x[1]), grad(x[end], b)]
-    x[[1, end]] .= [copy(x[2]), copy(x[end - 1])]
+    x[[1, end]] .= [x[2], x[end - 1]]
     return nothing
 end
 
@@ -1116,9 +1129,17 @@ end
 Compute the central difference of a regular time series `x`, in-place.
 The first and last elements repeat their neighbours' central differences rather than
 switching to a one-sided stencil, so the result keeps the input's length and scale.
+For two samples, both elements are the difference between the two. Shorter inputs throw an `ArgumentError`.
 The dimension to perform differencing over can be specified as `dims`, and the differencing function can be specified as `grad` (defaulting to the euclidean distance, `-`)
 """
-centraldiff!(args...; kwargs...) = _diff!(args..., _centraldiff!; kwargs...)
+function centraldiff!(x; kwargs...)
+    if nonmissingtype(eltype(x)) <: Union{Integer, Quantity{<:Integer}}
+        y = centraldiff(x; kwargs...)
+        copyto!(parent(x), convert.(eltype(x), parent(y)))
+        return nothing
+    end
+    return _diff!(x, _centraldiff!; kwargs...)
+end
 
 function _diff(x::RegularTimeseries, f!; kwargs...)
     y = deepcopy(x)
@@ -1128,13 +1149,19 @@ end
 """
     centraldiff(x::RegularTimeseries; dims=𝑡, grad=-)
 
-Compute the central difference of a regular time series `x`.
+Compute the central difference of a regular time series `x`. Integer inputs give floating point differences.
 The first and last elements repeat their neighbours' central differences rather than
 switching to a one-sided stencil, so the result keeps the input's length and scale.
+For two samples, both elements are the difference between the two. Shorter inputs throw an `ArgumentError`.
 The dimension to perform differencing over can be specified as `dims`, and the differencing function can be specified as `grad` (defaulting to the euclidean distance, `-`)
 See [`centraldiff!`](@ref).
 """
-centraldiff(args...; kwargs...) = _diff(args..., centraldiff!; kwargs...)
+function centraldiff(x::RegularTimeseries; kwargs...)
+    data = nonmissingtype(eltype(x)) <: Union{Integer, Quantity{<:Integer}} ? float.(parent(x)) : collect(parent(x))
+    y = rebuild(x; data)
+    _diff!(y, _centraldiff!; kwargs...)
+    return y
+end
 
 function checkderivdims(dims)
     return if dims isa Tuple || dims isa AbstractVector
@@ -1151,6 +1178,11 @@ function _deriv!(x::RegularTimeseries, f!; dims = 𝑡, kwargs...)
                 "units that the input array cannot store. Use the out-of-place form instead."
         )
     )
+    if f! === centraldiff! && nonmissingtype(eltype(x)) <: Union{Integer, Quantity{<:Integer}}
+        y = centralderiv(x; dims, kwargs...)
+        copyto!(parent(x), convert.(eltype(x), parent(y)))
+        return nothing
+    end
     f!(x; dims, kwargs...)
     x ./= dt
     return nothing
@@ -1160,6 +1192,8 @@ end
     centralderiv!(x::RegularTimeseries; kwargs...)
 
 Compute the central derivative of a regular time series `x`, in-place.
+An integer array must be able to hold every rate. Otherwise the conversion throws
+before writing any results.
 See [`centraldiff!`](@ref) for available keyword arguments.
 """
 centralderiv!(args...; kwargs...) = _deriv!(args..., centraldiff!; kwargs...)
@@ -1186,18 +1220,21 @@ function _deriv(x::RegularTimeseries, f!; dims = 𝑡, kwargs...)
     return y
 end
 """
-    centralderiv(x::AbstractTimeseries)
+    centralderiv(x::RegularTimeseries)
 
-Compute the central derivative of a time series `x`.
+Divide the central differences of `x` by the sampling period. Fixed calendar intervals use seconds.
 See [`centraldiff`](@ref) for available keyword arguments.
 Also c.f. [`centralderiv!`](@ref).
 """
-centralderiv(args...; kwargs...) = _deriv(args..., centralderiv!; kwargs...)
+function centralderiv(x::RegularTimeseries; dims = 𝑡, kwargs...)
+    checkderivdims(dims)
+    return centraldiff(x; dims, kwargs...) ./ _stepquantity(step(x; dims))
+end
 
 function _rightdiff!(x; grad = -, dims = nothing) # Dims unused
     x[1:(end - 1)] .= grad(x[2:end], x[1:(end - 1)])
     # x[[1, end]] .= [grad(a, x[1]), grad(x[end], b)]
-    x[[end]] .= [copy(x[end - 1])]
+    x[end] = x[end - 1]
     return nothing
 end
 """
