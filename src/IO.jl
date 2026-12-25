@@ -59,7 +59,7 @@ whose first column is time. The text format makes concessions:
   written as ISO 8601 and periods as bare counts, with the type recorded in the header.
 - Reference dimensions are written but not read back.
 - A series of three or more dimensions is flattened to a `DimTable`, which needs CSVFiles.jl
-  and cannot be reloaded; use `.jld2` for those.
+  and a range along every dimension, and cannot be reloaded; use `.jld2` instead.
 
 ## See also
 - [`loadtimeseries`](@ref), [`loadtoolsarray`](@ref)
@@ -74,8 +74,8 @@ file's extension.
 
 A `.jld2` file round trips exactly. A `.tsv` file returns the data and time values
 intact, with units restored from the header, but the time lookup comes back as a vector
-rather than a range, so the result is an [`IrregularTimeseries`](@ref) even when the
-original was regular. Reference dimensions are dropped with a warning.
+rather than a range, so the result is not a [`RegularTimeseries`](@ref) even when the
+original was. Reference dimensions are dropped with a warning.
 
 Throws an `ArgumentError` for an empty file, or for the flattened layout written for
 series of three or more dimensions.

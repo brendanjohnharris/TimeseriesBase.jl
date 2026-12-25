@@ -62,6 +62,17 @@ end
     @test length(buffer(xs, 10, 0; discard = false)) == 1
 end
 
+@testitem "Buffer a multidimensional series" begin
+    using Statistics
+    x = Timeseries(reshape(1:28, 7, 2, 2), 1:7, Var(1:2), Obs(1:2))
+    for (y, n) in ((buffer(x, 3), 2), (buffer(x, 3; discard = false), 3), (window(x, 3, 2), 3))
+        @test length(y) == n
+        @test all(b -> parent(b) == parent(x)[Int.(times(b)), :, :], y)
+        @test times(y) == mean.(times.(y))
+    end
+    @test dims(first(buffer(x, 3)), (Var, Obs)) == dims(x, (Var, Obs))
+end
+
 @testitem "Rectification" tags = [:fast] begin
     import TimeseriesBase: rectifytime
     ts = 0.1:0.1:1000
@@ -831,7 +842,7 @@ end
     @test_logs matchdim([x, Timeseries(randn(67), 0.4:1.0:66.4)]) # less than one sample apart
     @test_logs matchdim([Timeseries(randn(7), 0:0.1:0.6), Timeseries(randn(4), 0:0.2:0.6)]) # exactly one
     y = ToolsArray(randn(5), (Var(5.0:-1.0:1.0),))
-    @test_logs matchdim([y, y])
+    @test lookup.((@test_logs matchdim([y, y])), 1) == [5.0:-1.0:1.0, 5.0:-1.0:1.0]
     late = Timeseries(randn(67), 10.0:1.0:76.0)
     @test times(first(@test_logs matchdim([late, late]; zero = true))) == 0.0:1.0:66.0
     z = Timeseries(randn(5), [0.0, 1.0, 2.5, 3.0, 4.0])

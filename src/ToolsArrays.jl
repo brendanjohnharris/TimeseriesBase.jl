@@ -156,7 +156,7 @@ DimensionalData.@dim Log𝑓 LogFrequencyDim "Natural Log Frequency"
 """
     𝑡
 
-A DimensionalData.jl dimension representing time. An array whose first dimension is `𝑡`
+A DimensionalData.jl dimension representing time. A `ToolsArray` whose first dimension is `𝑡`
 is an [`AbstractTimeseries`](@ref `TimeseriesBase.TimeSeries.AbstractTimeseries`); its values are
 returned by [`times`](@ref `TimeseriesBase.Utils.times`).
 

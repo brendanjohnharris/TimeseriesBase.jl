@@ -29,7 +29,7 @@ const FreqIndex = Tuple{A, Vararg{DimensionalData.Dimension}} where {A <: Freque
 """
     AbstractSpectrum{T, N, B}
 
-A type alias for an `AbstractToolsArray` in which the first dimension is frequency, [`𝑓`](@ref).
+A type alias for an `AbstractToolsArray` in which the first dimension is a frequency dimension, such as [`𝑓`](@ref).
 """
 const AbstractSpectrum = AbstractToolsArray{T, N, <:FreqIndex, B} where {T, N, B}
 
@@ -45,7 +45,7 @@ freqs(x::AbstractSpectrum) = lookup(x, 1) |> val
 """
     RegularFreqIndex
 
-A type alias for a tuple of dimensions, where the first dimension is a regularly sampled frequency, [`𝑓`](@ref).
+A type alias for a tuple of dimensions, where the first is a regularly sampled frequency dimension, such as [`𝑓`](@ref).
 """
 const RegularFreqIndex = Tuple{
     A,

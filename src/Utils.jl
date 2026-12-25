@@ -68,7 +68,7 @@ end
 """
     times(x::AbstractTimeseries)
 
-Returns the time indices of the [`AbstractTimeseries`](@ref) `x`.
+Returns the time indices of the [`AbstractTimeseries`](@ref) `x`, from its [`𝑡`](@ref) dimension.
 
 ## Examples
 ```jldoctest
@@ -287,8 +287,8 @@ spiketimes(x::AbstractArray) = x
 """
     interlace(x::UnivariateTimeseries, y::UnivariateTimeseries)
 
-Interleave two univariate time series into a single series, sorted by time. A time that occurs in
-both `x` and `y` appears twice.
+Interleave two univariate time series into a single series, sorted by time. All samples are kept, so
+a time that occurs in both `x` and `y` is repeated.
 """
 function interlace(x::UnivariateTimeseries, y::UnivariateTimeseries)
     ts = vcat(times(x), times(y))
@@ -300,14 +300,8 @@ function interlace(x::UnivariateTimeseries, y::UnivariateTimeseries)
 end
 
 function _buffer(x, n::Integer, p::Integer = 0; discard::Bool = true)
-    y = [@views x[i:min(i + n - 1, end)] for i in 1:(n - p):length(x)]
-    while discard && !isempty(y) && length(y[end]) < n
-        pop!(y)
-    end
-    return y
-end
-function _buffer(x::AbstractMatrix, n::Integer, p::Integer = 0; discard::Bool = true)
-    y = [@views x[i:min(i + n - 1, end), :] for i in 1:(n - p):size(x, 1)]
+    rest = ntuple(Returns(:), Val(ndims(x) - 1)) # Keep all but the first dimension whole
+    y = [@views x[i:min(i + n - 1, end), rest...] for i in 1:(n - p):size(x, 1)]
     while discard && !isempty(y) && size(y[end], 1) < n
         pop!(y)
     end
@@ -320,13 +314,13 @@ buffer(x::AbstractVector, args...; kwargs...) = _buffer(x, args...; kwargs...)
 
 Buffer a time series `x` with a given window length and overlap between successive buffers.
 
-For a `Dates` time index each buffer is labelled with the mean of its own time values,
+For a `Dates` time index each buffer is labeled with the mean of its own time values,
 computed on integer offsets since instants do not add.
 
 ## Arguments
-- `x`: The regular time series to be buffered.
+- `x`: The regular time series to be buffered along time. Other dimensions are kept whole.
 - `n`: The number of samples in each buffer.
-- `p`: The number of samples of overlap betweeen the buffers.
+- `p`: The number of samples of overlap between the buffers.
     - `0` indicates no overlap
     - +`2` indicates `2` samples of overlap between successive buffers
     - -`2` indicates `2` samples of gap between buffers
@@ -360,7 +354,7 @@ end
 Window a time series `x` with a given window length and step between successive windows.
 
 ## Arguments
-- `x`: The regular time series to be windows.
+- `x`: The regular time series to be windowed along time. Other dimensions are kept whole.
 - `n`: The number of samples in each window.
 - `p`: The number of samples to slide each successive window.
 - `discard`: If `true`, a final window with fewer than `n` samples is dropped.
@@ -840,7 +834,7 @@ regularize(X1::AbstractDimArray, Xrest::AbstractDimArray...; kwargs...) =
     rectify(X::AbstractDimArray; dims, tol=4, zero=false)
     rectify(X1, X2, ...; dims=𝑡, tol=4, zero=false)
 
-Replace a near-regular lookup with a regular range, rounding the step to `tol` significant
+Replace a near-regular lookup with a regular range, rounding the step to about `tol` significant
 figures. A `Dates` lookup is rejected: significant figures of a decimal step have no
 meaning on integer counts, so use [`regularize`](@ref) instead. The array forms operate along `dims`; the vararg form additionally aligns several
 arrays onto a shared grid. With `zero=true` the lookup starts at zero and the original is
@@ -1013,7 +1007,7 @@ not approximately constant, a warning is issued and the rectification is skipped
 
 # Arguments
 - `X::IrregularTimeseries`: The input time series.
-- `tol::Int`: The number of significant figures for rounding the time step. Default is 4.
+- `tol::Int`: The approximate number of significant figures of the rounded time step. Default is 4.
 - `zero::Bool`: If `true`, the rectified time values will start from zero. Default is
   `false`.
 """
@@ -1024,8 +1018,8 @@ rectifytime(X::Vararg{AbstractTimeseries}; kwargs...) = rectify(X...; dims = �
 
 Align a collection of dimensional arrays onto a common rectified grid along `dims`, so that
 every element of `X` shares an identical lookup. A `Dates` lookup is rejected; use
-`regularize(Xs; dims)`. `tol` is the number of significant figures to which the step is
-rounded. An error is logged if a time moves by more than one sampling period.
+`regularize(Xs; dims)`. `tol` is the approximate number of significant figures to which the step
+is rounded. An error is logged if a time moves by more than one sampling period.
 
 !!! note
     Superseded by [`regularize`](@ref), which fits the grid by least squares and applies a
@@ -1411,7 +1405,7 @@ end
 Align a `DimArray` `x` to each of a set of dimension values `ts`, selecting a window given by `dt` centered at each element of `ts`.
 `dt` can be a two-element vector/tuple, or an interval.
 The `dims` argument specifies the dimension along which the alignment is performed.
-Each element of the resulting `DimArray` is an aligned portion of the original `x`, whose
+Each element of the resulting `ToolsArray` is an aligned portion of the original `x`, whose
 lookup along `dims` is relative to its element of `ts`; `zero = false` keeps the original values.
 """
 function align(
@@ -1478,7 +1472,7 @@ stitch(X, Y, args...) = reduce(stitch, (X, Y, args...))
 """
     coarsegrain(X::AbstractArray; dims = nothing, newdim=ndims(X)+1)
 Coarse-grain an array by taking every second element over the given dimensions `dims` and concatenating them in the dimension `newdim`. `dims` are coarse-grained in sequence, from last to first. If `dims` is not specified, we iterate over all dimensions that are not `newdim`. If the array has an odd number of slices in any `dims`, the last slice is discarded.
-This is more flexibile than the conventional, mean-based definition of coarse graining: it can be used to generate coarse-grained distributions from an array. To recover this conventional mean-based coarse-graining:
+This is more flexible than the conventional, mean-based definition of coarse graining: it can be used to generate coarse-grained distributions from an array. To recover this conventional mean-based coarse-graining:
 ```julia
     C = coarsegrain(X)
     mean(C, dims=ndims(C))
