@@ -174,7 +174,7 @@ dimunit(x::AbstractToolsArray, dim) = dims(x, dim) |> eltype |> _unit
 """
     timeunit(x::UnitfulTimeseries)
 
-Returns the time units associated with a [`UnitfulTimeseries`](@ref).
+Returns the units of the [`𝑡`](@ref) dimension of a [`UnitfulTimeseries`](@ref).
 
 ## Examples
 ```jldoctest

@@ -28,21 +28,21 @@ const TimeIndex = Tuple{A, Vararg{Dimension}} where {A <: TimeDim}
 """
     AbstractTimeseries{T, N, B}
 
-A type alias for an [AbstractDimArray](https://rafaqz.github.io/DimensionalData.jl/stable/api/reference#DimensionalData.AbstractDimArray) with a time index.
+A type alias for an `AbstractToolsArray` (an [AbstractDimArray](https://rafaqz.github.io/DimensionalData.jl/stable/api/reference#DimensionalData.AbstractDimArray)) whose first dimension is a time dimension, such as [`𝑡`](@ref). [`times`](@ref `TimeseriesBase.Utils.times`) and the functions that use it need `𝑡` itself.
 """
 const AbstractTimeseries = AbstractToolsArray{T, N, <:TimeIndex, B} where {T, N, B}
 
 """
     UnivariateTimeseries{T}
 
-A type alias for a time series with one variable (a vector with only a [`𝑡`](@ref) dimension).
+A type alias for a time series with one variable (a vector with only a time dimension, such as [`𝑡`](@ref)).
 """
 const UnivariateTimeseries = AbstractTimeseries{T, 1} where {T}
 
 """
     MultivariateTimeseries{T}
 
-A type alias for a multivariate time series (a matrix with [`𝑡`](@ref) as its first dimension and an arbitrary second dimension).
+A type alias for a multivariate time series (a matrix whose first dimension is a time dimension, such as [`𝑡`](@ref), and whose second dimension is arbitrary).
 """
 const MultivariateTimeseries = AbstractTimeseries{T, 2} where {T}
 
@@ -94,7 +94,7 @@ const MultidimensionalIndex = Tuple{
 }
 
 """
-A multidimensional time series has a regular sampling over a dimension other than time; a one-dimensional time series can be thought of as a field over an even grid in 1 dimension that fluctuates over time.
+A multidimensional time series has a regular sampling over every dimension, time included; a one-dimensional time series can be thought of as a field over an even grid in 1 dimension that fluctuates over time.
 """
 const MultidimensionalTimeseries = AbstractToolsArray{
     T, N, <:MultidimensionalIndex,
@@ -104,7 +104,7 @@ const MultidimensionalTimeseries = AbstractToolsArray{
 """
     IrregularIndex
 
-A type alias for an irregularly sampled dimension, wrapping an `AbstractVector`.
+A type alias for a sampled dimension, regular or not, wrapping an `AbstractVector`.
 """
 const IrregularIndex = Dimensions.Sampled{T, R} where {T, R <: AbstractVector}
 
@@ -122,8 +122,9 @@ const IrregularTimeIndex = Tuple{
     IrregularTimeseries
 
 A type alias for a time series sampled at any times, evenly spaced or not. Every
-[`RegularTimeseries`](@ref) is also an `IrregularTimeseries`; test for even sampling with
-`x isa RegularTimeseries`.
+[`RegularTimeseries`](@ref) is also an `IrregularTimeseries`. `x isa RegularTimeseries` is `true`
+only if the times are a range; [`regularize`](@ref `TimeseriesBase.Utils.regularize`) converts evenly
+spaced times to one (long or `Float32` times may need a larger `atol`).
 """
 const IrregularTimeseries = AbstractToolsArray{
     T, N, <:IrregularTimeIndex,
