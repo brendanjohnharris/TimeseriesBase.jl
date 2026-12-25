@@ -848,12 +848,12 @@ end
     @test first(centralderiv(x)) === -1.0
     @test parent(centralderiv(Timeseries([1, 4], (0:2:2)u"s"))) == fill(1.5u"s^-1", 2)
     @test parent(centraldiff(Timeseries(1:2, 0:1))) == [1, 1]
-    @test all(ismissing, centraldiff(Timeseries([1.0, missing], 0:1)))
+    @test isequal(parent(centraldiff(Timeseries([1.0, missing], 0:1))), [missing, missing])
     @test_throws ArgumentError centraldiff(Timeseries([1.0], 1:1))
     for (f, v) in ((centraldiff!, UInt8[1, 5, 3, 1]), (centralderiv!, [1, 2, 5, 8]))
-        x = Timeseries(copy(v), 0:2:6)
-        @test_throws InexactError f(x)
-        @test parent(x) == v
+        y = Timeseries(copy(v), 0:2:6)
+        @test_throws InexactError f(y)
+        @test parent(y) == v
     end
 end
 
@@ -867,5 +867,5 @@ end
     @test last(first(metadata(rectifytime(b; zero = true)))) == times(b)
     ys = @test_nowarn rectifytime(a, b; zero = true)
     @test last(first(metadata(ys[2]))) == times(b)
-    @test times(first(matchdim([a, b]; zero = true))) ≈ (0:0.1:0.3)u"s"
+    @test all(y -> times(y) ≈ (0:0.1:0.3)u"s", (ys..., matchdim([a, b]; zero = true)...))
 end
