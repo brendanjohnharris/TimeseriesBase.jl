@@ -2,14 +2,6 @@
 
 All notable changes to TimeseriesBase.jl are documented here.
 
-## [Unreleased]
-
-### Changed
-- `rectify`, `rectifytime`, `matchdim` and `regularize` now preserve rational lookups
-  with a constant nonzero step, with or without units.
-  The default lookup element type changes from `Float64` to `Rational`. For floating
-  point, apply `float` to the lookup first.
-
 ## [v0.3.2]
 
 ### Fixed
@@ -37,6 +29,12 @@ All notable changes to TimeseriesBase.jl are documented here.
   it can drop edge samples and pair different rows.
 - `matchdim` and `rectify` now use the smallest median interval for that cap. When the
   cap applies, rounding no longer drops samples exactly half an interval from the edge.
+
+### Changed
+- `rectify`, `rectifytime`, `matchdim` and `regularize` now preserve rational lookups
+  with a constant nonzero step, with or without units.
+  The default lookup element type changes from `Float64` to `Rational`. For floating
+  point, apply `float` to the lookup first.
 
 ## [v0.3.1]
 
