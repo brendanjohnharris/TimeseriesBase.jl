@@ -2,6 +2,34 @@
 
 All notable changes to TimeseriesBase.jl are documented here.
 
+## [v0.3.2]
+
+### Fixed
+- `centralderiv` again keeps the series name and floating-point element type and passes
+  plain numbers to `grad` when the sampling period has units.
+- `centraldiff` and `centralderiv` keep offset axes and sparse storage. Changing labels or
+  metadata on the result no longer changes the input.
+- `centraldiff` and `rightdiff` now copy repeated end samples, including in place.
+- Central differences and derivatives no longer round large integers before subtraction.
+  Since v0.3.1 a custom `grad` receives floating-point values for integer data.
+- `centraldiff!` again accepts integer data along any regularly sampled dimension.
+- `rectify` reads views correctly, returns an independent original lookup and keeps the
+  lookup type when it skips a fit. It again accepts `Bool` and `Union{Missing, Float64}`
+  lookups without missing values.
+- `rectify` again accepts `extend = true` on arrays. A step that rounds to zero throws
+  an `ArgumentError`.
+- `rectify` and `regularize` accept an integer `dims`, e.g. `dims = 1`, for a single array.
+  `regularize` also accepts it for several arrays.
+- Since v0.3.1 `rectify(...; zero = true)` saves the original lookup under the plain
+  dimension name, e.g. `:depth` in place of `Symbol("Dim{:depth}")`.
+- `rectify` and `matchdim` now average integer and rational lookups before rounding.
+  `rectify` throws a `DimensionMismatch` if paired values differ by more than half a sample.
+- Up to v0.3.0, `matchdim` could pair samples many steps apart for steps shorter than
+  `2 * 10^-tol`. Since v0.3.1 it caps the `10^-tol` crop margin at half a sample, so
+  it can drop edge samples and pair different rows.
+- `matchdim` and `rectify` now use the smallest median interval for that cap. When the
+  cap applies, rounding no longer drops samples exactly half an interval from the edge.
+
 ## [v0.3.1]
 
 ### Added
