@@ -468,6 +468,15 @@ _round_to(x, q) = q > 0 ? round(x; digits = -floor(Int, log10(q))) : x
 # `0.01`), which is the difference between snapping jitter off a step and leaving it.
 _round_near(x, q) = q > 0 ? round(x; digits = -round(Int, log10(q))) : x
 
+function _rationalgrid(t, digits; zero = false, extend = false)
+    isnothing(digits) && eltype(t) <: Union{Rational, Quantity{<:Rational}} || return nothing
+    stp = t[begin + 1] - first(t)
+    iszero(stp) && return nothing
+    all(i -> t[i] - t[i - 1] == stp, (firstindex(t) + 2):lastindex(t)) || return nothing
+    t0 = zero ? Base.zero(first(t)) : first(t)
+    return range(t0; step = stp, length = length(t) + (extend ? 10000 : 0))
+end
+
 # Bare-bones lookup → (regular_range, orig_values, max_dev, worst_idx).
 # `orig` is the untouched input collected to a vector so callers that want to
 # preserve the raw lookup (e.g. `zero=true`) have it.
@@ -477,6 +486,8 @@ function _fit_regular_grid(
     )
     n = length(ts)
     n < 2 && throw(ArgumentError("regularize: need at least 2 lookup points, got $n"))
+    exact = _rationalgrid(ts, sigdigits)
+    isnothing(exact) || return exact, collect(ts), zero(first(exact)), 1
     u = _unit(eltype(ts))
     tsbare = ustripall(ts)
 
@@ -577,6 +588,8 @@ end
 Return `(new_lookup, original_lookup)` where `new_lookup` is a regular `range`
 that best fits the values of `d` and `original_lookup` is the input lookup
 collected to a vector.
+Rational lookups with a constant nonzero step stay exact for any
+`atol` unless you specify `sigdigits`.
 
 Use this method when you want to inspect the rectified grid yourself; most
 callers should use [`regularize`](@ref) on an `AbstractDimArray` instead.
@@ -868,6 +881,8 @@ end
 Replace a near-regular lookup with a regular range, rounding the step to about `tol`
 significant figures. A dimension returns the fitted lookup and an independent copy of
 the original. If the fit is skipped, the lookup keeps its original values and type.
+For a rational lookup with a constant nonzero step, `tol` leaves the grid exact
+unless you specify `atol` to round to a given number of decimal places.
 A step that rounds to zero throws an `ArgumentError`. For a `Dates` lookup, use
 [`regularize`](@ref).
 
@@ -897,6 +912,8 @@ function rectify(
     origts = collect(deepcopy(ts)) # The collected dimension retains its lookup
     length(origts) ≥ 2 || throw(ArgumentError("rectify needs at least two points"))
     ts = parent(origts)
+    exact = _rationalgrid(ts, atol; zero, extend)
+    isnothing(exact) || return exact, origts
     intervals = _intervals(ts)
     stp = mean(intervals)
     _integerdata(ts) && (stp = convert(float(eltype(ts)), stp))
@@ -1067,6 +1084,8 @@ interval from the edge are kept despite rounding. Opposite directions or
 fewer than two shared points throw an `ArgumentError`. For a `Dates` lookup, use
 `regularize(Xs; dims)`. `tol` sets the approximate number of significant figures
 in the rounded step. An error is logged if a time moves by more than one sampling period.
+If the mean of the cropped lookups is rational with a constant nonzero step,
+[`rectify`](@ref) keeps the grid exact unless you specify `atol`.
 
 !!! note
     Superseded by [`regularize`](@ref), which fits the grid by least squares and applies a
