@@ -1006,6 +1006,8 @@ end
     for t in (Int128[1, 2, 3], [1 // 2, 1 // 1, 3 // 2]) # Regular, so rectified
         @test eltype(times(rectifytime(Timeseries(1:3, t)))) === Float64
     end
+    x = Timeseries(1:2, [1 // 3, 2 // 3]) # A single interval
+    @test all(y -> times(y) ≈ [0.3333, 0.6666], (rectifytime(x), rectifytime(x, x)..., matchdim([x, x])...))
     x = Timeseries(1:4, [0 // 1, 1 // 3, 1 // 1, 2 // 1])
     @test times(first(matchdim([x, x]))) == times(x)
     @test times(first(rectifytime(x, x))) == times(x)

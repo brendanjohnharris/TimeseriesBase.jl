@@ -829,16 +829,52 @@ end
 regularize(X1::AbstractDimArray, Xrest::AbstractDimArray...; kwargs...) =
     regularize(AbstractDimArray[X1, Xrest...]; kwargs...)
 
+_integerdata(x) = nonmissingtype(eltype(x)) <: Union{Integer, Quantity{<:Integer}}
+_wide(x) = x
+_wide(x::Integer) = signed(widen(x)) # Differences of unsigned values can be negative
+_wide(x::Bool) = Int(x)
+_wide(x::Quantity{<:Integer}) = _wide(ustrip(x)) * unit(x)
+
+function _intervals(t, f = identity)
+    return [f(_wide(t[i + 1]) - _wide(t[i])) for i in firstindex(t):(lastindex(t) - 1)]
+end
+
+function _cropmargin(lookups, tol)
+    limit = exp10(-tol) * _unit(eltype(first(lookups)))
+    h = minimum(lookups) do t
+        t isa AbstractRange ? abs(_wide(step(t))) : median!(_intervals(t, abs))
+    end
+    half = h / 2
+    scale = maximum(t -> max(abs(_wide(first(t))), abs(_wide(last(t)))), lookups)
+    pad = ustrip(scale) isa AbstractFloat ? eps(scale) + 8 * eps(float(half)) : zero(half)
+    return (half ≤ limit ? half + pad : limit), half + pad # Keep half-sample ties despite rounding
+end
+
+function _meanlookup(lookups)
+    inds = eachindex(first(lookups))
+    if all(_integerdata, lookups)
+        n = length(lookups)
+        T = float(eltype(first(lookups)))
+        return [convert(T, sum(t -> _wide(t[i]), lookups) // n) for i in inds]
+    end
+    return [mean(t -> t[i], lookups) for i in inds]
+end
+
 """
     rectify(ts::Dimension; tol=4, zero=false)
     rectify(X::AbstractDimArray; dims, tol=4, zero=false)
     rectify(X1, X2, ...; dims=𝑡, tol=4, zero=false)
 
-Replace a near-regular lookup with a regular range, rounding the step to about `tol` significant
-figures. A `Dates` lookup is rejected: significant figures of a decimal step have no
-meaning on integer counts, so use [`regularize`](@ref) instead. The array forms operate along `dims`; the vararg form additionally aligns several
-arrays onto a shared grid. With `zero=true` the lookup starts at zero and the original is
-stored in metadata.
+Replace a near-regular lookup with a regular range, rounding the step to about `tol`
+significant figures. A dimension returns the fitted lookup and an independent copy of
+the original. If the fit is skipped, the lookup keeps its original values and type.
+A step that rounds to zero throws an `ArgumentError`. For a `Dates` lookup, use
+[`regularize`](@ref).
+
+The array forms operate along `dims`. Several arrays are cropped as in [`matchdim`](@ref)
+and aligned on a shared grid. Paired values more than half the smallest median interval
+apart throw a `DimensionMismatch`. With `zero=true` the fitted lookup starts at zero
+and each array's original lookup is stored in metadata under the dimension name.
 
 !!! note
     Superseded by [`regularize`](@ref), which fits the grid by least squares, checks
@@ -858,23 +894,25 @@ function rectify(
         )
     )
     u = _unit(eltype(ts))
-    origts = collect(parent(lookup(ts)))
+    origts = collect(deepcopy(ts)) # The collected dimension retains its lookup
     length(origts) ≥ 2 || throw(ArgumentError("rectify needs at least two points"))
-    ts = origts
-    if eltype(ustripall(ts)) <: Integer
-        ts = signed.(widen.(ustripall(ts))) .* u
-    end
-    stp = ts |> diff |> mean
-    err = ts |> diff |> std
+    ts = parent(origts)
+    intervals = _intervals(ts)
+    stp = mean(intervals)
+    _integerdata(ts) && (stp = convert(float(eltype(ts)), stp))
+    err = std(float.(intervals)) # The spread of one rational interval would be 0//0
+    iszero(stp) && throw(ArgumentError("range step cannot be zero"))
     tol = Int(tol - round(log10(abs(stp |> ustripall))))
 
     if isnothing(atol) && ustripall(err) > exp10(-tol - 1)
         @warn "Step $stp is not approximately constant (err=$err, tol=$(exp10(-tol - 1))), skipping rectification"
+        ts = copy(ts) # Keep the saved original independent
     else
         if !isnothing(atol)
             tol = atol
         end
         stp = u == NoUnits ? round(stp; digits = tol) : round(u, stp; digits = tol)
+        iszero(stp) && throw(ArgumentError("range step cannot be zero"))
         # `first`/`last`, not `extrema`: a descending lookup must keep its direction.
         ends = (first(ts), last(ts))
         t0, t1 = u == NoUnits ? round.(ends; digits = tol) :
@@ -898,7 +936,7 @@ function rectify(X::AbstractDimArray; dims, tol = 4, zero = false, kwargs...) # 
             DimensionalData.dims(X, dim); tol, zero,
             kwargs...
         )
-        @assert length(ts) == size(X, dim)
+        length(ts) > size(X, dim) && (ts = ts[1:size(X, dim)])
         X = set(X, dim => ts)
         @assert lookup(X, dim) == ts
         if zero
@@ -927,7 +965,7 @@ function rectify(
             )
         )
         # Extract dimension values from all arrays
-        all_dims = [DimensionalData.dims(x, dim) for x in X]
+        all_dims = [parent(lookup(x, dim)) for x in X]
 
         all(d -> length(d) ≥ 2, all_dims) || throw(ArgumentError("rectify needs at least two points"))
         descending = last(dim) < first(dim)
@@ -945,8 +983,7 @@ function rectify(
         end
 
         # Subset all arrays to common range (with small tolerance for floating point)
-        u = _unit(eltype(all_dims[1]))
-        tol_val = min(exp10(-tol) * u, minimum(d -> abs(float(d[2]) - d[1]), all_dims) / 2)
+        tol_val, halfstep = _cropmargin(all_dims, tol)
         common_range = (mint - tol_val) .. (maxt + tol_val)
         X = [x[rebuild(DimensionalData.dims(x, dim), common_range)] for x in X]
 
@@ -955,11 +992,17 @@ function rectify(
         X = [selectdim(x, dimnum(x, dim), 1:min_length) for x in X]
 
         originals = [collect(parent(lookup(x, dim))) for x in X]
-        mean_dim_vals = mean(float, originals)
+        for i in 1:min_length
+            lo, hi = extrema(t -> _wide(t[i]), originals)
+            hi - lo ≤ halfstep ||
+                throw(DimensionMismatch("lookups differ by more than half a sample at index $i"))
+        end
+        mean_dim_vals = _meanlookup(originals)
         ts, _ = rectify(
             rebuild(DimensionalData.dims(X[1], dim), mean_dim_vals);
             tol, zero, kwargs...
         )
+        length(ts) > min_length && (ts = ts[1:min_length])
         rectified = zero && iszero(first(ts)) ? ts .+ first(mean_dim_vals) : ts
 
         # Verify rectification is within tolerance
@@ -1004,6 +1047,7 @@ Rectifies the time values of an [`IrregularTimeseries`](@ref). Checks if the tim
 the input time series is approximately constant. If it is, the function rounds the time step
 and constructs a [`RegularTimeseries`](@ref) with range time indices. If the time step is
 not approximately constant, a warning is issued and the rectification is skipped.
+See [`rectify`](@ref) for errors on a zero step or mismatched time axes.
 
 # Arguments
 - `X::IrregularTimeseries`: The input time series.
@@ -1016,10 +1060,13 @@ rectifytime(X::Vararg{AbstractTimeseries}; kwargs...) = rectify(X...; dims = �
 """
     matchdim(X::AbstractVector{<:AbstractDimArray}; dims=1, tol=4, zero=false)
 
-Align a collection of dimensional arrays onto a common rectified grid along `dims`, so that
-every element of `X` shares an identical lookup. A `Dates` lookup is rejected; use
-`regularize(Xs; dims)`. `tol` is the approximate number of significant figures to which the step
-is rounded. An error is logged if a time moves by more than one sampling period.
+Align arrays on a common rectified grid along `dims`. Crop to the overlap with a
+margin of `10^-tol` in the lookup's units, capped at half the smallest median interval,
+then trim to the shortest length. When the cap applies, samples exactly half an
+interval from the edge are kept despite rounding. Opposite directions or
+fewer than two shared points throw an `ArgumentError`. For a `Dates` lookup, use
+`regularize(Xs; dims)`. `tol` sets the approximate number of significant figures
+in the rounded step. An error is logged if a time moves by more than one sampling period.
 
 !!! note
     Superseded by [`regularize`](@ref), which fits the grid by least squares and applies a
@@ -1038,15 +1085,14 @@ function matchdim(
                 "`regularize(Xs; dims)`, which aligns arrays on a common grid"
         )
     )
-    u = lookup(X |> first, dims) |> eltype |> _unit
-    ts = lookup.(X, [dims])
+    ts = [parent(lookup(x, dims)) for x in X]
     all(t -> length(t) ≥ 2, ts) || throw(ArgumentError("matchdim needs at least two points"))
     descending = last(first(ts)) < first(first(ts))
     all(t -> (last(t) < first(t)) == descending, ts) ||
         throw(ArgumentError("matchdim needs lookups in the same direction"))
     lo, hi = maximum(minimum.(ts)), minimum(maximum.(ts))
     lo < hi || throw(ArgumentError("matchdim: the arrays share fewer than two points along `$dims`"))
-    margin = min(exp10(-tol) * u, minimum(t -> abs(float(t[2]) - t[1]), ts) / 2)
+    margin, _ = _cropmargin(ts, tol)
     mint = (lo - margin) .. (hi + margin)
     X = map(X) do x
         d = rebuild(DimensionalData.dims(x, dims), mint)
@@ -1059,7 +1105,7 @@ function matchdim(
         x = getindex(x, d) # Should now have same length for all inputs
     end
 
-    ts = mean(x -> float.(parent(lookup(x, dims))), X)
+    ts = _meanlookup([parent(lookup(x, dims)) for x in X])
     ts, origts = rectify(
         rebuild(DimensionalData.dims(X[1], dims), ts); tol, zero,
         kwargs...
@@ -1085,6 +1131,8 @@ phasegrad(x::Real, y::Real) = mod(x - y + π, 2π) - π # +pi - pi because we wa
 phasegrad(x, y) = phasegrad.(x, y)
 phasegrad(x::Complex, y::Complex) = phasegrad(angle(x), angle(y))
 
+_copysample(x) = ismissing(x) ? missing : copy(x)
+
 function _centraldiff!(x; grad = -, dims = nothing) # Dims unused
     length(x) ≥ 2 || throw(ArgumentError("central differences need at least two samples"))
     length(x) == 2 && return _rightdiff!(x; grad) # There is no central difference
@@ -1099,39 +1147,72 @@ function _centraldiff!(x; grad = -, dims = nothing) # Dims unused
         ) / 2
     end
     # x[[1, end]] .= [grad(a, x[1]), grad(x[end], b)]
-    x[[1, end]] .= [x[2], x[end - 1]]
+    x[[1, end]] .= [_copysample(x[2]), _copysample(x[end - 1])]
     return nothing
 end
 
-_diff!(x::UnivariateRegular, f!; kwargs...) = f!(parent(x); kwargs...)
-function _diff!(x::AbstractDimArray, f!; dims = 1, kwargs...)
+_diff!(x::UnivariateRegular, f!, args...; kwargs...) = f!(parent(x), args...; kwargs...)
+function _diff!(x::AbstractDimArray, f!, args...; dims = 1, kwargs...)
     if !(DimensionalData.lookup(x, dims).data isa AbstractRange)
         error("Differencing dimension must be regularly sampled")
     end
     p = parent(x)
-    ndims(p) == 1 && return f!(p; kwargs...)
+    ndims(p) == 1 && return f!(p, args...; kwargs...)
     # The kernels index linearly, so each 1D slice along `dims` must be differenced on its
     # own; handing them the whole parent leaks the boundary rule across slice boundaries.
     d = DimensionalData.dimnum(x, dims)
-    for v in eachslice(p; dims = ntuple(i -> i < d ? i : i + 1, ndims(p) - 1))
-        f!(v; kwargs...)
+    other = ntuple(i -> i < d ? i : i + 1, ndims(p) - 1)
+    slices = map(a -> eachslice(a; dims = other), (p, args...))
+    for vs in zip(slices...)
+        f!(vs...; kwargs...)
     end
     return nothing
 end
 
-"""
-    centraldiff!(x::RegularTimeseries; dims=𝑡, grad=-)
+function _centraldiff!(x, out; dims = nothing)
+    length(x) ≥ 2 || throw(ArgumentError("central differences need at least two samples"))
+    if length(x) == 2
+        out .= _wide(x[2]) - _wide(x[1])
+    else
+        @views out[2:(end - 1)] .= (_wide.(x[3:end]) .- _wide.(x[1:(end - 2)])) ./ 2
+        out[1] = out[2]
+        out[end] = out[end - 1]
+    end
+    return nothing
+end
 
-Compute the central difference of a regular time series `x`, in-place.
+function _mapdata(f, x)
+    data = similar(parent(x), Base.promote_op(f, eltype(x))) # Keep Missing even if no result is missing
+    data .= f.(parent(x))
+    return rebuild(x; data)
+end
+
+function _integerdiff(x; grad = -, kwargs...)
+    if grad === (-)
+        data = similar(parent(x), float(eltype(x)))
+        _diff!(x, _centraldiff!, data; kwargs...)
+        return data
+    end
+    y = _mapdata(float, x)
+    _diff!(y, _centraldiff!; grad, kwargs...)
+    return parent(y)
+end
+
+"""
+    centraldiff!(x::AbstractDimArray; dims=1, grad=-)
+
+Compute the central difference in place along a regularly sampled dimension.
+For integer data, a custom `grad` receives floating-point values. If any difference
+cannot be stored, the conversion throws before any samples are changed.
 The first and last elements repeat their neighbours' central differences rather than
 switching to a one-sided stencil, so the result keeps the input's length and scale.
 For two samples, both elements are the difference between the two. Shorter inputs throw an `ArgumentError`.
 The dimension to perform differencing over can be specified as `dims`, and the differencing function can be specified as `grad` (defaulting to the euclidean distance, `-`)
 """
 function centraldiff!(x; kwargs...)
-    if nonmissingtype(eltype(x)) <: Union{Integer, Quantity{<:Integer}}
-        y = centraldiff(x; kwargs...)
-        copyto!(parent(x), convert.(eltype(x), parent(y)))
+    if _integerdata(x)
+        data = _integerdiff(x; kwargs...)
+        copyto!(parent(x), convert.(eltype(x), data))
         return nothing
     end
     return _diff!(x, _centraldiff!; kwargs...)
@@ -1145,7 +1226,9 @@ end
 """
     centraldiff(x::RegularTimeseries; dims=𝑡, grad=-)
 
-Compute the central difference of a regular time series `x`. Integer inputs give floating point differences.
+Compute the central difference of a regular time series `x`. For integer data the
+default `-` subtracts before conversion to floating point. A custom `grad` receives
+floating-point values.
 The first and last elements repeat their neighbours' central differences rather than
 switching to a one-sided stencil, so the result keeps the input's length and scale.
 For two samples, both elements are the difference between the two. Shorter inputs throw an `ArgumentError`.
@@ -1153,8 +1236,9 @@ The dimension to perform differencing over can be specified as `dims`, and the d
 See [`centraldiff!`](@ref).
 """
 function centraldiff(x::RegularTimeseries; kwargs...)
-    data = nonmissingtype(eltype(x)) <: Union{Integer, Quantity{<:Integer}} ? float.(parent(x)) : collect(parent(x))
-    y = rebuild(x; data)
+    y = deepcopy(x)
+    _integerdata(y) && return rebuild(y; data = _integerdiff(y; kwargs...))
+    parent(y) isa AbstractRange && (y = rebuild(y; data = collect(parent(y))))
     _diff!(y, _centraldiff!; kwargs...)
     return y
 end
@@ -1174,9 +1258,10 @@ function _deriv!(x::RegularTimeseries, f!; dims = 𝑡, kwargs...)
                 "units that the input array cannot store. Use the out-of-place form instead."
         )
     )
-    if f! === centraldiff! && nonmissingtype(eltype(x)) <: Union{Integer, Quantity{<:Integer}}
-        y = centralderiv(x; dims, kwargs...)
-        copyto!(parent(x), convert.(eltype(x), parent(y)))
+    if f! === centraldiff! && _integerdata(x)
+        data = _integerdiff(x; dims, kwargs...)
+        data ./= dt
+        copyto!(parent(x), convert.(eltype(x), data))
         return nothing
     end
     f!(x; dims, kwargs...)
@@ -1194,43 +1279,31 @@ See [`centraldiff!`](@ref) for available keyword arguments.
 """
 centralderiv!(args...; kwargs...) = _deriv!(args..., centraldiff!; kwargs...)
 
-function _deriv(x::RegularTimeseries, f!; dims = 𝑡, kwargs...)
-    if step(x; dims) isa Dates.Period
-        # A Dates lookup cannot be divided into. Swap in the equivalent elapsed-time
-        # axis (which rejects a calendar period), differentiate through the ordinary
-        # Unitful path, then restore the original axis.
-        q = _stepquantity(step(x; dims))
-        lk = parent(lookup(x, dims))
-        y = set(x, dims => range(Base.zero(q), step = q, length = size(x, dims)))
-        return set(_deriv(y, f!; dims, kwargs...), dims => lk)
-    end
-    y = deepcopy(x)
-    if _unit(step(x; dims)) == NoUnits # Can safely mutate
-        f!(y; dims, kwargs...)
-    else
-        y = ustripall(y)
-        f!(y; dims, kwargs...)
-        newu = _unit(eltype(x)) / _unit(step(x; dims))
-        y = set(x, y .* newu)
-    end
-    return y
+function _deriv(x::RegularTimeseries, difference; dims = 𝑡, kwargs...)
+    checkderivdims(dims)
+    dt = _stepquantity(step(lookup(x, dims)))
+    unitless = _unit(dt) == NoUnits
+    bare = unitless ? x : _mapdata(ustrip, x)
+    y = difference(bare; dims, kwargs...)
+    parent(y) ./= ustrip(dt)
+    unitless && return y
+    newu = _unit(eltype(x)) / _unit(dt)
+    return _mapdata(v -> v * newu, y)
 end
 """
-    centralderiv(x::RegularTimeseries)
+    centralderiv(x::RegularTimeseries; dims=𝑡, grad=-)
 
 Divide the central differences of `x` by the sampling period. Fixed calendar intervals use seconds.
+When the period has units, `grad` receives plain numbers and the result carries rate units.
 See [`centraldiff`](@ref) for available keyword arguments.
 Also c.f. [`centralderiv!`](@ref).
 """
-function centralderiv(x::RegularTimeseries; dims = 𝑡, kwargs...)
-    checkderivdims(dims)
-    return centraldiff(x; dims, kwargs...) ./ _stepquantity(step(x; dims))
-end
+centralderiv(x::RegularTimeseries; kwargs...) = _deriv(x, centraldiff; kwargs...)
 
 function _rightdiff!(x; grad = -, dims = nothing) # Dims unused
     x[1:(end - 1)] .= grad(x[2:end], x[1:(end - 1)])
     # x[[1, end]] .= [grad(a, x[1]), grad(x[end], b)]
-    x[end] = x[end - 1]
+    x[end] = _copysample(x[end - 1])
     return nothing
 end
 """
@@ -1270,7 +1343,7 @@ sampling period, so the result carries units of `eltype(x)` per unit time.
 
 See also [`rightderiv!`](@ref), [`centralderiv`](@ref), [`leftderiv`](@ref).
 """
-rightderiv(args...; kwargs...) = _deriv(args..., rightderiv!; kwargs...)
+rightderiv(args...; kwargs...) = _deriv(args..., rightdiff; kwargs...)
 
 function _leftdiff!(x; grad = -, dims = nothing) # Dims unused
     x[2:end] .= grad(x[2:end], x[1:(end - 1)])
@@ -1315,7 +1388,7 @@ sampling period, so the result carries units of `eltype(x)` per unit time.
 
 See also [`leftderiv!`](@ref), [`centralderiv`](@ref), [`rightderiv`](@ref).
 """
-leftderiv(args...; kwargs...) = _deriv(args..., leftderiv!; kwargs...)
+leftderiv(args...; kwargs...) = _deriv(args..., leftdiff; kwargs...)
 
 Base.abs(x::AbstractTimeseries) = Base.abs.(x)
 Base.angle(x::AbstractTimeseries) = Base.angle.(x)
