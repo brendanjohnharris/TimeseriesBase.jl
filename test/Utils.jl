@@ -1013,11 +1013,11 @@ end
         @test times(y) == t
         @test eltype(times(y)) === eltype(t)
     end
-    for t in (Int128[1, 2, 3], [1 // 2, 1 // 1, 3 // 2]) # Regular, so rectified
-        @test eltype(times(rectifytime(Timeseries(1:3, t)))) === Float64
-    end
+    @test eltype(times(rectifytime(Timeseries(1:3, Int128[1, 2, 3])))) === Float64
+    t = [1 // 2, 1 // 1, 3 // 2]
+    @test eltype(times(rectifytime(Timeseries(1:3, t)))) === eltype(t)
     x = Timeseries(1:2, [1 // 3, 2 // 3]) # A single interval
-    @test all(y -> times(y) ≈ [0.3333, 0.6666], (rectifytime(x), rectifytime(x, x)..., matchdim([x, x])...))
+    @test all(y -> times(y) == times(x), (rectifytime(x), rectifytime(x, x)..., matchdim([x, x])...))
     x = Timeseries(1:4, [0 // 1, 1 // 3, 1 // 1, 2 // 1])
     @test times(first(matchdim([x, x]))) == times(x)
     @test times(first(rectifytime(x, x))) == times(x)
@@ -1073,5 +1073,43 @@ end
         y = matchdim(windows; dims = 1)
         @test all(==(38), length.(y))
         @test first.(y) == [83, 294, 506, 718, 929, 1141, 1353, 1565, 1776, 1988, 2200, 2411, 2623]
+    end
+end
+
+@testitem "Exactly regular rational lookups" tags = [:fast] begin
+    using Unitful
+    import TimeseriesBase: matchdim, rectify, rectifytime, regularize
+    for u in (1, u"s")
+        dt = 1 // 3 * u
+        t = collect(1:3001) .* dt
+        x = Timeseries(1:3001, t)
+        for grid in (first(rectify(𝑡(t); tol = 0)), first(regularize(𝑡(t); atol = zero(dt))),
+                times(rectify(x; dims = 𝑡)), times(regularize(x; dims = 𝑡)))
+            @test grid isa AbstractRange{typeof(dt)} && grid == t
+        end
+        grid, _ = rectify(𝑡(reverse(t)); extend = true)
+        @test grid == range(last(t); step = -dt, length = length(t) + 10000)
+        a, b = rectifytime(x; zero = true), regularize(x; zero = true)
+        @test first(times(a)) === first(times(b)) === zero(dt)
+        @test last(first(metadata(a))) == metadata(b)[:𝑡] == t
+
+        s = t[5:-1:1]
+        err = [0, 0, 1, 0, 0] .* (dt / 10)
+        a, b = Timeseries(1:6, [6dt; s .+ err]), Timeseries(1:5, s .- err)
+        for pair in (rectifytime(a, b; tol = 1), regularize(a, b; atol = dt / 10), matchdim([a, b]))
+            @test parent.(pair) == [2:6, 1:5]
+            @test all(y -> times(y) isa AbstractRange{typeof(dt)} && times(y) == s, pair)
+        end
+
+        d = 𝑡(t[1:2])
+        @test step(first(regularize(d))) === dt
+        @test step(first(rectify(d; atol = 2))) === 0.33 * u
+        @test step(first(regularize(d; sigdigits = 2, atol = 0.1 * u))) === 0.33 * u
+        uneven = 𝑡([dt, 2dt, 4dt])
+        @test_logs (:warn, r"not approximately constant") rectify(uneven)
+        @test_throws ArgumentError regularize(uneven)
+        for f in (rectify, regularize), v in ([1, 2, 3], [1.0, 2.0, 3.0])
+            @test eltype(first(f(𝑡(v .* u)))) === typeof(1.0 * u)
+        end
     end
 end
