@@ -675,7 +675,7 @@ function regularize(
             dim_label = DimensionalData.name(d)
         )
         new_grid = zero ? _zerogrid(grid) : grid
-        X = set(X, dim => parent(new_grid))
+        X = set(X, DimensionalData.dims(X, dim) => parent(new_grid))
         if zero
             X = rebuild(
                 X;
@@ -736,7 +736,7 @@ function regularize(
         _show(v) = isdates ? _reinstate(t0, v) : v
         if isdates
             Xs = [
-                set(x, dim => _offsets(parent(lookup(x, dim)), t0)) for x in Xs
+                set(x, DimensionalData.dims(x, dim) => _offsets(parent(lookup(x, dim)), t0)) for x in Xs
             ]
         end
 
@@ -811,7 +811,7 @@ function regularize(
             isdates ? _reinstate(t0, grid) : grid
         end
         Xs = map(zip(Xs, lookups)) do (x, origlk)
-            x = set(x, dim => parent(new_grid))
+            x = set(x, DimensionalData.dims(x, dim) => parent(new_grid))
             zero ?
                 rebuild(
                     x;
@@ -937,7 +937,7 @@ function rectify(X::AbstractDimArray; dims, tol = 4, zero = false, kwargs...) # 
             kwargs...
         )
         length(ts) > size(X, dim) && (ts = ts[1:size(X, dim)])
-        X = set(X, dim => ts)
+        X = set(X, DimensionalData.dims(X, dim) => ts)
         @assert lookup(X, dim) == ts
         if zero
             X = rebuild(X; metadata = (Symbol(DimensionalData.name(DimensionalData.dims(X, dim))) => origts, pairs(metadata(X))...))
@@ -1019,7 +1019,7 @@ function rectify(
         end
 
         # Apply rectified dimension to all arrays
-        X = [set(x, dim => ts) for x in X]
+        X = [set(x, DimensionalData.dims(x, dim) => ts) for x in X]
 
         # Add original dimension values to metadata if zero=true
         if zero

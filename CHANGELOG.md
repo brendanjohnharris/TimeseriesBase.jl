@@ -18,6 +18,8 @@ All notable changes to TimeseriesBase.jl are documented here.
   lookups without missing values.
 - `rectify` again accepts `extend = true` on arrays. A step that rounds to zero throws
   an `ArgumentError`.
+- `rectify` and `regularize` accept an integer `dims`, e.g. `dims = 1`, for a single array.
+  `regularize` also accepts it for several arrays.
 - Since v0.3.1 `rectify(...; zero = true)` saves the original lookup under the plain
   dimension name, e.g. `:depth` in place of `Symbol("Dim{:depth}")`.
 - `rectify` and `matchdim` now average integer and rational lookups before rounding.

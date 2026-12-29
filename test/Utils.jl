@@ -625,11 +625,21 @@ end
     @test_throws ArgumentError align(x, [5.0], (-2.0, 2.0); dims = (𝑡, Var))
 end
 
-@testitem "rectify accepts an integer dims" tags = [:fast] begin
+@testitem "rectify and regularize accept an integer dims" tags = [:fast] begin
+    using Unitful
     import TimeseriesBase: rectify
     a = ToolsArray(randn(10), (𝑡(collect(0.0:1.0:9.0)),))
     b = ToolsArray(randn(10), (𝑡(collect(0.0:1.0:9.0)),))
     @test collect(times(rectify(a, b; dims = 1)[1])) ≈ collect(times(rectify(a, b; dims = 𝑡)[1]))
+    x = Timeseries(rand(5, 4), (0:0.1:0.4)u"s", Var(0.0:20:60))
+    for f in (rectify, regularize), zero in (false, true)
+        for (n, d) in ((1, 𝑡), (2, Var), ((1, 2), (𝑡, Var)))
+            y, z = f(x; dims = n, zero), f(x; dims = d, zero)
+            @test y == z
+            @test metadata(y) == metadata(z)
+        end
+        @test all(f(x, x; dims = 2, zero) .== f(x, x; dims = Var, zero))
+    end
 end
 
 @testitem "selectors accept an unformatted dimension" tags = [:fast] begin
