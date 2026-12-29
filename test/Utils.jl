@@ -880,3 +880,186 @@ end
     @test last(first(metadata(ys[2]))) == times(b)
     @test all(y -> times(y) ≈ (0:0.1:0.3)u"s", (ys..., matchdim([a, b]; zero = true)...))
 end
+
+@testitem "centralderiv keeps the name and element type" tags = [:fast] begin
+    using Dates, Unitful
+    import DimensionalData: name
+    for f in (centralderiv, leftderiv, rightderiv)
+        for t in (0:0.5:1, (0:0.5:1)u"s", Date(2020):Day(1):Date(2020, 1, 3))
+            @test name(f(Timeseries([1.0, 4.0, 9.0], t; name = :LFP))) === :LFP
+        end
+        @test eltype(f(Timeseries(Float32[1, 4, 9], 0:0.5:1))) === Float32
+        @test eltype(ustrip.(f(Timeseries(Float32[1, 4, 9]u"V", (0:0.5:1)u"s")))) === Float32
+    end
+    y = centralderiv(Timeseries(Union{Missing, Float64}[1.0, missing, 7.0], 1:3))
+    @test eltype(y) === Union{Missing, Float64}
+    @test all(==(3.0), y)
+end
+
+@testitem "centralderiv passes plain numbers to grad" tags = [:fast] begin
+    using Unitful
+    y = centralderiv(Timeseries([3.0, -3.0, -2.5]u"rad", (0:2)u"s"); grad = phasegrad)
+    @test parent(y) ≈ fill((2π - 5.5) / 2, 3)u"rad/s"
+    y = centralderiv(Timeseries([1.0, 4.0, 9.0]u"mV", (0:2)u"s"); grad = (a, b) -> a .- b .+ 1.0)
+    @test parent(y) ≈ fill(5.0, 3)u"mV/s"
+end
+
+@testitem "Central differences keep the axes and storage of the data" tags = [:fast] begin
+    using OffsetArrays, SparseArrays
+    data = OffsetArray([0.0 0.0; 1.0 2.0; 2.0 4.0], 1:3, 0:1) # Slopes 1 and 2
+    x = Timeseries(data, 1:3, Var(OffsetArray([:a, :b], 0:1)))
+    for f in (centraldiff, centralderiv)
+        y = f(x)
+        @test axes(y) == axes(x)
+        @test y[1, 0] == 1.0
+        @test y[1, 1] == 2.0
+        @test parent(f(Timeseries(sparse([1.0, 3.0, 7.0]), 1:3))) isa SparseVector
+    end
+end
+
+@testitem "Differences share no storage with the input or between samples" tags = [:fast] begin
+    for f in (centraldiff, centralderiv), data in ([1.0 2.0; 3.0 4.0; 5.0 6.0], [1 2; 3 4; 5 6])
+        x = Timeseries(data, 1:3, Var([:a, :b]); metadata = Dict(:n => 1))
+        y = f(x)
+        metadata(y)[:n] = 9
+        parent(lookup(y, 2))[1] = :c
+        @test metadata(x)[:n] == 1
+        @test lookup(x, 2)[1] === :a
+    end
+    for f in (centraldiff, centraldiff!, rightdiff, rightdiff!)
+        x = Timeseries([[1.0], [4.0], [7.0]], 1:3)
+        y = something(f(x), x)
+        y[2][1] = 99
+        @test y[1] == y[3] == [3.0]
+    end
+end
+
+@testitem "Central differences of large integers are exact" tags = [:fast] begin
+    using Unitful
+    for u in (1, u"m"), T in (Int64, UInt64)
+        ramp() = Timeseries(T.(2^53 .+ [1, 2, 3]) .* u, 1:3)
+        @test parent(centraldiff(ramp())) == [1.0, 1.0, 1.0] .* u
+        @test parent(centralderiv(ramp())) == [1.0, 1.0, 1.0] .* u
+        for f! in (centraldiff!, centralderiv!)
+            x = ramp()
+            f!(x)
+            @test parent(x) == [1, 1, 1] .* u
+        end
+    end
+    data = 2^53 .+ [1, 2, 4]
+    x = Timeseries(copy(data), 1:3)
+    @test parent(centraldiff(x)) == [1.5, 1.5, 1.5]
+    @test_throws InexactError centraldiff!(x)
+    @test parent(x) == data
+    stamps = 1_735_000_000_000_000_000 .+ 33_333_334 .* (0:4) # Nanoseconds
+    @test all(==(33_333_334), centraldiff(Timeseries(stamps, 1:5)))
+end
+
+@testitem "centraldiff! accepts integers in any array" tags = [:fast] begin
+    using DimensionalData
+    for x in (ToolsArray([1, 3, 7], (Var(1:3),)), DimArray([1, 3, 7], X(1:3)), Spectrum(1:3, [1, 3, 7]))
+        centraldiff!(x)
+        @test parent(x) == [3, 3, 3]
+    end
+    x = Timeseries([1 3 7; 3 4 5], [0.0, 2.0], Var(1:3)) # Regular in the second dimension only
+    centraldiff!(x; dims = 2)
+    @test parent(x) == [3 3 3; 1 1 1]
+end
+
+@testitem "rectify a dimension that wraps a view" tags = [:fast] begin
+    import TimeseriesBase: rectify, rectifytime
+    v = collect(1.0:9.0)
+    @test first(rectifytime(𝑡(view(v, 9:-2:3)))) == 9.0:-2.0:3.0
+    @test first(rectify(X(view(reshape(v, 3, 3), :, 2)))) == 4.0:6.0
+end
+
+@testitem "rectify returns an independent original lookup" tags = [:fast] begin
+    import TimeseriesBase: rectify, rectifytime
+    _, original = rectify(𝑡(1:4))
+    @test times(original) == 1:4
+    y = @test_logs (:warn, r"not approximately constant") rectifytime(Timeseries(1:3, [1.0, 2.0, 4.0]); zero = true)
+    times(y)[2] = 3
+    @test last(first(metadata(y))) == [1.0, 2.0, 4.0]
+end
+
+@testitem "rectify rejects a step that rounds to zero" tags = [:fast] begin
+    import TimeseriesBase: rectifytime
+    @test_throws ArgumentError rectifytime(Timeseries([1, 2, 3], [0.8, 0.4, 0.0]); tol = 0)
+    @test_throws ArgumentError rectifytime(Timeseries(1:5, 0:0.004:0.016); atol = 2)
+end
+
+@testitem "rectify accepts extend = true for arrays" tags = [:fast] begin
+    import TimeseriesBase: rectifytime
+    x = Timeseries(1:5, 0:0.25:1)
+    @test times(rectifytime(x; extend = true)) == times(x)
+    @test all(y -> times(y) == times(x), rectifytime(x, x; extend = true))
+end
+
+@testitem "rectify keeps the type of the lookup" tags = [:fast] begin
+    using Unitful
+    import TimeseriesBase: matchdim, rectifytime
+    for t in ([1, 2, 4], UInt8[1, 2, 4], [1, 2, 4]u"s") # Irregular, so not rectified
+        y = @test_logs (:warn, r"not approximately constant") rectifytime(Timeseries(1:3, t))
+        @test times(y) == t
+        @test eltype(times(y)) === eltype(t)
+    end
+    for t in (Int128[1, 2, 3], [1 // 2, 1 // 1, 3 // 2]) # Regular, so rectified
+        @test eltype(times(rectifytime(Timeseries(1:3, t)))) === Float64
+    end
+    x = Timeseries(1:4, [0 // 1, 1 // 3, 1 // 1, 2 // 1])
+    @test times(first(matchdim([x, x]))) == times(x)
+    @test times(first(rectifytime(x, x))) == times(x)
+    @test times(rectifytime(Timeseries(1:2, [false, true]))) == 0.0:1.0
+    @test times(rectifytime(Timeseries(1:3, Union{Missing, Float64}[1.0, 2.0, 3.0]))) == 1.0:3.0
+end
+
+@testitem "Several arrays with large integer lookups" tags = [:fast] begin
+    import TimeseriesBase: matchdim, rectifytime
+    x = Timeseries(1:5, 2^53 .+ (0:2:8))
+    for y in (first(matchdim(fill(x, 7))), first(rectifytime(fill(x, 7)...)))
+        @test y isa RegularTimeseries
+        @test times(y) .- 2^53 == 0:2:8
+    end
+end
+
+@testitem "rectify rejects arrays with different sampling rates" tags = [:fast] begin
+    using Unitful
+    import TimeseriesBase: rectifytime
+    for dt in (1.0e-6, 1.0e-3, 1.0), u in (1, u"s")
+        x = Timeseries(1:11, (0:10) .* dt .* u)
+        @test_throws DimensionMismatch rectifytime(x, x[1:2:end])
+    end
+end
+
+@testitem "matchdim pairs the nearest samples" tags = [:fast] begin
+    using Unitful
+    import TimeseriesBase: matchdim
+    rows(xs; kwargs...) = parent.(matchdim(xs; kwargs...))
+    for dt in (1.0e-6, 1.0e-5, 1.0e-4, 2.0^-15), u in (1, u"s") # Offset by half a sample
+        a = Timeseries(1:5, range(0, step = dt, length = 5) .* u)
+        b = Timeseries(1:5, range(dt / 2, step = dt, length = 5) .* u)
+        @test rows([a, b]) == [1:5, 1:5]
+    end
+    x = Timeseries(collect(1:21), 0.0:1.0e-5:2.0e-4)
+    windows = align(x, [4.0e-5, 1.05e-4], (-3.1e-5, 3.1e-5))
+    @test rows(windows; dims = 1) == [2:7, 9:14]
+    a, b = Timeseries(1:1001, 0:1.0e-6:1.0e-3), Timeseries(1:951, 5.0e-5:1.0e-6:1.0e-3)
+    @test rows([a, b]) == [51:1001, 1:951]
+    a = Timeseries(1:4, [0.0, 1.0e-7, 1.0, 2.0]) # The first interval is unusually short
+    b = Timeseries(1:4, [1.0e-6, 1.1e-6, 1.0, 2.0])
+    @test (@test_logs (:warn, r"not approximately constant") rows([a, b])) == [1:4, 1:4]
+end
+
+@testitem "matchdim crops within tol at ordinary sampling rates" tags = [:fast] begin
+    using Unitful
+    import TimeseriesBase: matchdim
+    a, b = Timeseries(1:11, 0:0.1:1), Timeseries(1:11, 0.04:0.1:1.04)
+    @test parent.(matchdim([a, b])) == [2:11, 1:10]
+    for dt in (1.0e-3, 8.0e-4), u in (1, u"s")
+        x = Timeseries(collect(1:3001), (0:dt:(3000dt)) .* u)
+        windows = align(x, (100.3:211.7:2800) .* dt .* u, (-20dt, 20dt) .* u)
+        y = matchdim(windows; dims = 1)
+        @test all(==(38), length.(y))
+        @test first.(y) == [83, 294, 506, 718, 929, 1141, 1353, 1565, 1776, 1988, 2200, 2411, 2623]
+    end
+end
